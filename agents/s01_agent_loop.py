@@ -26,9 +26,12 @@ policy, hooks, and lifecycle controls on top.
 
 import os
 import subprocess
+import time
 
 from anthropic import Anthropic
 from dotenv import load_dotenv
+
+from llm_dump import Dumper
 
 load_dotenv(override=True)
 
@@ -50,6 +53,8 @@ TOOLS = [{
     },
 }]
 
+dumper = Dumper()
+
 
 def run_bash(command: str) -> str:
     dangerous = ["rm -rf /", "sudo", "shutdown", "reboot", "> /dev/"]
@@ -67,10 +72,11 @@ def run_bash(command: str) -> str:
 # -- The core pattern: a while loop that calls tools until the model stops --
 def agent_loop(messages: list):
     while True:
-        response = client.messages.create(
-            model=MODEL, system=SYSTEM, messages=messages,
-            tools=TOOLS, max_tokens=8000,
-        )
+        kwargs = dict(model=MODEL, system=SYSTEM, messages=messages,
+                      tools=TOOLS, max_tokens=8000)
+        t0 = time.monotonic()
+        response = client.messages.create(**kwargs)
+        dumper.dump(kwargs, response, time.monotonic() - t0)
         # Append assistant turn
         messages.append({"role": "assistant", "content": response.content})
         # If the model didn't call a tool, we're done
@@ -98,6 +104,7 @@ if __name__ == "__main__":
         if query.strip().lower() in ("q", "exit", ""):
             break
         history.append({"role": "user", "content": query})
+        dumper.next_turn()
         agent_loop(history)
         response_content = history[-1]["content"]
         if isinstance(response_content, list):
